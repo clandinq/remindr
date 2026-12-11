@@ -29,7 +29,7 @@ git clone https://github.com/clandinq/remindr reminders
 cd reminders
 rm -r pictures/
 ```
-This will download 2 scripts, 5 .xlsx files, this readme and a .Rproj file. 
+This will download 3 scripts, 5 .xlsx files, this readme and a .Rproj file. 
 
 ### 2. Fill out Excel files with conference, grant and presentation information
 You need to modify two sets of files to set up the reminder system. First, one to four .xlsx files containing details about conferences, grants and presentations, that will be used to send the reminders. All files are included in the folder `data`. The files and variables are:
@@ -40,18 +40,19 @@ You need to modify two sets of files to set up the reminder system. First, one t
     3. `website`: Conference website.
     4. `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
 2. `rem_conference_deadlines.xlsx`: **Conference deadlines**
-    1. `deadline`: Conference abstract or paper submission deadline in yyyy_mm_dd text format. **If the deadline is before midnight local time (where the reminders are running), set the deadline as one day before.**
-    2. `notification`: Date notification on admission sent in yyyy_mm_dd text format. Can be left blank.
-    3. `description`: Description of the conference.
-    4. `questions`: Line indicating who to ask conference questions. Can be left blank.
-    5. `submission`: Link to submit abstract or paper to.
-    6. `dead_type`: *abstract* or *paper*.
+    1. `deadline`: Conference abstract or paper submission deadline in yyyy_mm_dd text format (the date in the deadline's own time zone). Rows without a deadline are skipped. **If `deadline_time` is blank and the deadline is before midnight local time (where the reminders are running), set the deadline as one day before.** When `deadline_time` is filled in, this is automatic: reminders are scheduled from the due time converted to `reminder_cutoff_tz`, and sent one day earlier if it is due before `reminder_cutoff_time` there (5:00 PM in the computer's time zone by default).
+    2. `deadline_time`: Time the submission is due, in the deadline's own time zone (e.g. *23:59*, *11:59 PM*, *5pm*). Can be left blank. When filled in, reminder emails show the deadline time and the same time converted to the time zones set in `display_timezones` (see [step 4](#4-define-reminder-parameters)).
+    3. `timezone`: Time zone of `deadline_time`. Accepts IANA names (*Europe/Berlin*, *America/Los_Angeles*), common abbreviations (*EST*, *PT*, *CET*, *AoE*) or UTC offsets (*UTC+2*, *GMT-05:00*). Abbreviations follow daylight saving time, so *EST* entered for a July deadline is read as Eastern time (EDT); use an offset such as *UTC-5* for a fixed offset. If left blank, the time is assumed to be in the computer's local time zone.
+    4. `description`: Description of the conference.
+    5. `dead_type`: *abstract* or *paper*. Can be left blank.
+    6. `submission`: Link to submit abstract or paper to. Can be left blank.
     7. `website`: Conference website.
-    8. `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
+    8. `questions`: Line indicating who to ask conference questions. Can be left blank.
+    9. `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
 3. `rem_upcoming_presentations.xlsx`: **Reminders for upcoming presentations**, including slide submission deadlines
     1. `deadline`: Upcoming presentation date or slide submission deadline in yyyy_mm_dd text format.
-    2. `dead_type`: *conference presentation* or *slide submission*.
-    3. `description`: Description of the conference.
+    2. `description`: Description of the conference.
+    3. `dead_type`: *conference presentation*, *slide submission* or *paper submission*. Matched by keyword: anything containing "slide" sends a slide submission reminder, anything containing "paper" a paper submission reminder, and anything else a general presentation reminder.
     4. `submission`: Link to submit slides to. Can be left blank if `dead_type`="conference presentation".
     5. `website`: Conference website.
     6. `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
@@ -59,10 +60,10 @@ You need to modify two sets of files to set up the reminder system. First, one t
     1. `deadline`: Grant deadline in yyyy_mm_dd text format.
     2. `description`: Description of the grant. **Specify the deadline’s time and date in the description.** For example: *Financial Economics grant (due on 2022-12-03 18:00 CST).*
     3. `dead_type`: *deliverable*, *proposal* or other (cannot be blank).
-    4. `details`: Details about what the submission requires.
-    5. `questions`: Line indicating who to ask conference questions. Can be left blank.
-    6. `submission`: Link to submit grant deliverable/proposal/etc.
-    7.  `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
+    4. `submission`: Link to submit grant deliverable/proposal/etc.
+    5. `details`: Details about what the submission requires.
+    6. `questions`: Line indicating who to ask conference questions. Can be left blank.
+    7. `complete`: This variable defines whether reminders need to be sent or not. If all scheduled reminders have been sent, it is marked as complete (`complete = 1`). The default value is `complete = 0`. Set `complete = 1` in the Excel document if it is not necessary to send this set of reminders anymore (for example, when completing a submission before the final reminder).
 
 The four Excel files downloaded contain data examples, which must be overwritten before proceeding with the setup. You only need to modify the files for which you will send reminders. For example, if you will not be sending any grant deadline reminders, you can leave the template blank and simply select in the next step that you will not be sending these reminders out.
 
@@ -121,7 +122,7 @@ The four Excel files downloaded contain data examples, which must be overwritten
     6. Download client secret JSON file and store in a local folder (write down the name of the file and the location).
 
 3. **Allow access to your account from R**
-    1. Run until line 32 of script 2_create_send_reminders.R. A window will open asking for your Gmail login information. Select your Google account.
+    1. Run script 2_create_send_reminders.R from the top through the line `gm_auth(email = email_from)`. A window will open asking for your Gmail login information. Select your Google account.
     
 		<img src="https://github.com/clandinq/remindr/blob/main/pictures/gr_1.png" align="center" height="30%" width="30%">
 
@@ -148,6 +149,8 @@ Second, general project and specific reminder parameters need to be set in scrip
    - `_activate`: boolean to define whether reminder will be active.
    - `_emails`: comma separated emails to send reminders to (e.g. "john.smith@gmail.com, jane.smith@hotmail.com").
    - `_freq`: comma separated number of days before deadline to send reminders (e.g. "1, 2, 5, 10").
+   - `display_timezones` (conference deadlines only): comma separated time zones to show deadline times in. If left blank ("", the default), the computer's time zone is used. Otherwise use IANA names (e.g. "America/New_York, America/Chicago") so daylight saving time is handled automatically (EST/EDT, CST/CDT).
+   - `reminder_cutoff_time` and `reminder_cutoff_tz` (conference deadlines with a `deadline_time` only): deadlines due before this time in this zone get all their reminders one day earlier, so the final reminder isn't sent the morning of an early deadline. Defaults: "17:00" and "" (the computer's time zone). For these deadlines, email subjects count the real days left until the due date (e.g. "FINAL REMINDER - PAPER SUBMISSION DEADLINE TOMORROW: 2026-12-02 9:00 AM EST").
 
 Once the data for the reminders has been filled out in the Excel files, and the parameters set in the first script, you can run `1_define_reminder_parameters.R` to conclude the setup of the reminder system. 
 
