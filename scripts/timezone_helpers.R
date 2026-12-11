@@ -58,6 +58,12 @@ resolve_timezone <- function(tz_string) {
   NULL
 }
 
+# This computer's time zone. R can't always detect it (Sys.timezone() returns NA); use UTC then.
+local_timezone <- function() {
+  tz <- Sys.timezone()
+  if (is.null(resolve_timezone(tz))) "UTC" else tz
+}
+
 # (3): Parse a time of day into minutes after midnight (0-1440), or NA. #
 # Text ("23:59", "11:59 PM", "5 p.m.", "17h00", "17:00:00", "24:00") is parsed by lubridate.
 # Also accepts Excel time cells (readxl reads them as 1899-12-31 date-times) and day fractions.
@@ -92,7 +98,7 @@ normalize_time_column <- function(col) {
 # computer's zone is used. Returns NA for missing/invalid input, including clock times that
 # don't exist (skipped by a spring-forward change). A time that happens twice (fall-back)
 # resolves to the EARLIER occurrence, so a reminder never shows more time than there is.
-deadline_instant <- function(deadline_date, time_string, tz_string, default_tz = Sys.timezone()) {
+deadline_instant <- function(deadline_date, time_string, tz_string, default_tz = local_timezone()) {
   mins <- parse_time_of_day(time_string)
   tz <- resolve_timezone(tz_string)
   if (is.null(tz)) tz <- resolve_timezone(default_tz)
@@ -112,31 +118,38 @@ view_in_zone <- function(instant, tz) {
   list(t = t, label = label)
 }
 
-# "9:00 AM EST"
-format_clock <- function(v) paste(sub("^0", "", format(v$t, "%I:%M %p")), v$label)
+# "9:00 AM EST". Not format()'s %p, %A or %B: those follow the system language, and many
+# languages have no AM/PM, so 9 AM and 9 PM would read the same.
+format_clock <- function(v) {
+  h <- hour(v$t)
+  sprintf("%d:%02d %s %s", (h + 11L) %% 12L + 1L, minute(v$t), if (h < 12) "AM" else "PM", v$label)
+}
 
 # Format an instant in a zone, e.g. "Tuesday, December 1, 2026 at 11:59 PM EST".
 format_in_zone <- function(instant, tz) {
   v <- view_in_zone(instant, tz)
-  paste0(format(v$t, "%A, %B "), mday(v$t), format(v$t, ", %Y"), " at ", format_clock(v))
+  day_names <- c("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+  paste0(day_names[wday(v$t, week_start = 7)], ", ", month.name[month(v$t)], " ", mday(v$t), ", ", year(v$t),
+         " at ", format_clock(v))
 }
 
 # (5b): When to send reminders for a deadline with a time. #
-# The due time is viewed in cutoff_tz. If it is before cutoff_time there, reminders are
-# scheduled one day earlier (so the "final" reminder isn't sent the morning of an early deadline).
+# The due time is viewed in cutoff_tz (this computer's time zone if blank). If it is before
+# cutoff_time there, reminders are scheduled one day earlier (so the "final" reminder isn't sent
+# the morning of an early deadline).
 # Returns list(reminder_date, due_date, due_label). Without a usable time, both dates are the
 # deadline date and due_label is NA, i.e. scheduling works as it always has.
 reminder_schedule <- function(deadline_date, time_string, tz_string,
-                              cutoff_time = "17:00", cutoff_tz = "America/New_York") {
+                              cutoff_time = "17:00", cutoff_tz = NA) {
   deadline_date <- as.Date(deadline_date)
   unchanged <- list(reminder_date = deadline_date, due_date = deadline_date, due_label = NA_character_)
   instant <- deadline_instant(deadline_date, time_string, tz_string)
   cutoff_mins <- parse_time_of_day(cutoff_time)
-  ctz <- resolve_timezone(cutoff_tz)
+  ctz <- resolve_timezone(if (is_blank(cutoff_tz)) local_timezone() else cutoff_tz)
   if (is.na(cutoff_mins) || is.null(ctz)) {
-    warning("Invalid reminder cutoff '", cutoff_time, "' / '", cutoff_tz, "'; using 17:00 America/New_York.", call. = FALSE)
+    warning("Invalid reminder cutoff '", cutoff_time, "' / '", cutoff_tz, "'; using 17:00 local time.", call. = FALSE)
     cutoff_mins <- 17L * 60L
-    ctz <- resolve_timezone("America/New_York")
+    ctz <- resolve_timezone(local_timezone())
   }
   if (is.na(instant)) return(unchanged)
   v <- view_in_zone(instant, ctz)
@@ -155,7 +168,7 @@ parse_display_timezones <- function(display_string) {
     if (is.null(tz)) warning("Unknown display time zone '", e, "' ignored.", call. = FALSE)
     else zones[[length(zones) + 1]] <- tz
   }
-  if (length(zones) == 0) zones <- list(resolve_timezone(Sys.timezone()))
+  if (length(zones) == 0) zones <- list(resolve_timezone(local_timezone()))
   zones
 }
 
@@ -174,7 +187,7 @@ deadline_time_html <- function(deadline_date, time_string, tz_string, display_zo
     warning("Unknown time zone '", tz_string, "'; assuming local time.", call. = FALSE)
   }
   src_missing <- is.null(src_tz)
-  if (src_missing) src_tz <- resolve_timezone(Sys.timezone())
+  if (src_missing) src_tz <- resolve_timezone(local_timezone())
   src_text <- format_in_zone(instant, src_tz)
 
   conv <- vapply(display_zones, function(z) format_in_zone(instant, z), character(1))

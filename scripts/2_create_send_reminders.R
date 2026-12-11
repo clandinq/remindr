@@ -28,9 +28,9 @@ for (c in colnames(current_params)) {
 
 # Time zones to show deadline times in (falls back to this computer's time zone).
 display_zones <- parse_display_timezones(if (exists("display_timezones")) display_timezones else NA)
-# Reminders for deadlines due before this time (in this zone) are sent one day earlier.
+# Reminders for deadlines due before this time are sent one day earlier (zone: this computer's if blank).
 cutoff_time <- if (exists("reminder_cutoff_time") && !is.na(reminder_cutoff_time)) reminder_cutoff_time else "17:00"
-cutoff_tz <- if (exists("reminder_cutoff_tz") && !is.na(reminder_cutoff_tz)) reminder_cutoff_tz else "America/New_York"
+cutoff_tz <- if (exists("reminder_cutoff_tz")) reminder_cutoff_tz else NA
 
 # (1.2): Authenticate client secret. #
 gm_auth_configure(path = secret_path)
@@ -88,8 +88,12 @@ for (rem_type in activated_rems) {
                         rem_type == "conf_dl" ~ "rem_conference_deadlines.xlsx",
                         rem_type == "grant_dl" ~ "rem_grant_deadlines.xlsx",
                         rem_type == "up_pres" ~ "rem_upcoming_presentations.xlsx")
-  current_dataset <- read_excel(file.path(root_path, "data", rem_file)) %>% 
-    mutate(deadline = ymd(deadline)) %>% 
+  current_dataset <- read_excel(file.path(root_path, "data", rem_file))
+  if (nrow(current_dataset) == 0) next
+  # Keep the deadline as typed, to write it back unchanged if it can't be read as a date.
+  current_dataset %<>% 
+    mutate(deadline_typed = as.character(deadline),
+           deadline = ymd(deadline, quiet = TRUE)) %>% 
     arrange(deadline)
   # Store deadline times as "HH:MM" text, whatever format they were typed in.
   if ("deadline_time" %in% colnames(current_dataset)) {
@@ -107,7 +111,8 @@ for (rem_type in activated_rems) {
   
   # Add a notif_ column for every reminder frequency not tracked yet (NA = not sent yet), so a
   # new spreadsheet works and every frequency counts toward marking the deadline complete.
-  for (freq_col in str_c("notif_", str_replace(map_chr(current_freq, time_until_label), " ", ""))) {
+  freq_cols <- unique(str_c("notif_", str_replace(map_chr(current_freq, time_until_label), " ", "")))
+  for (freq_col in freq_cols) {
     if (!freq_col %in% colnames(current_dataset)) current_dataset[[freq_col]] <- NA_real_
   }
   
@@ -127,7 +132,10 @@ for (rem_type in activated_rems) {
     
     # Check if reminders need to be sent if not marked as complete.
     complete <- ifelse(is.na(complete), FALSE, complete)
-    if (complete == 0) {
+    if (complete == 0 && is.na(deadline)) {
+      # Without a deadline there is nothing to schedule. Skip the row so the others still get sent.
+      print(paste0("Skipped row in ", rem_file, " (blank or unreadable deadline): ", deadline_typed, " ", description))
+    } else if (complete == 0) {
       
       # When to send reminders. With a deadline time, schedule from the due date in cutoff_tz
       # (one day earlier if due before cutoff_time); otherwise from the deadline date as before.
@@ -154,8 +162,13 @@ for (rem_type in activated_rems) {
         # "deliverable", "Deliverable reminder" and other types like "report" all work.
         grant_kind <- str_trim(str_remove(str_to_lower(dead_type), " reminder$"))
         grant_kind <- ifelse(grant_kind == "", "submission", grant_kind)
+        # Conference submission kind: abstract, paper, or dead_type in lower case (blank if not given).
+        conf_kind <- str_trim(str_to_lower(dead_type))
+        conf_kind <- case_when(str_detect(conf_kind, "abstract") ~ "abstract",
+                               str_detect(conf_kind, "paper") ~ "paper",
+                               TRUE ~ conf_kind)
         rem_description <- case_when(rem_type == "fut_conf" ~ "predicted deadline",
-                                     rem_type == "conf_dl" ~ "paper submission deadline",
+                                     rem_type == "conf_dl" ~ str_squish(paste(conf_kind, "submission deadline")),
                                      rem_type == "grant_dl" ~ paste("grant", grant_kind, "deadline"),
                                      rem_type == "up_pres" ~ 
                                        case_when(pres_kind == "presentation" ~ "conference presentation",
@@ -226,12 +239,15 @@ for (rem_type in activated_rems) {
                                 "")
             rem_text <- str_c("<html><body>",
                               "Hello, <br><br>",
-                              "This is an automated reminder that the ", description, " has ",
-                              case_when(str_detect(str_to_lower(dead_type), "abstract") ~ "an abstract",
-                                        str_detect(str_to_lower(dead_type), "paper") ~ "a paper"),
-                              " submission deadline coming up on ", deadline, ". <br><br>",
+                              "This is an automated reminder that the ",
+                              ifelse(exists_not_na("description"), description, "conference"), " has ",
+                              ifelse(str_detect(conf_kind, "^[aeiou]"), "an ", "a "),
+                              str_squish(paste(conf_kind, "submission deadline")),
+                              " coming up on ", deadline, ". <br><br>",
                               time_html,
-                              "Please remember to submit the ", dead_type, " to ", submission, " as soon as possible. <br><br>",
+                              "Please remember to submit", ifelse(conf_kind == "", "", str_c(" the ", conf_kind)),
+                              ifelse(exists_not_na("submission"), str_c(" to ", submission), ""),
+                              " as soon as possible. <br><br>",
                               ifelse(exists_not_na("website"), str_c("For more information, please refer to ", website, ". <br><br>"), ""),
                               ifelse(exists_not_na("questions"), str_c("For any questions, please contact ", questions, ". <br><br>"), ""),
                               "Best, <br><br>",
@@ -299,11 +315,13 @@ for (rem_type in activated_rems) {
     rm(temp_row, list = current_varnames)
   }
   
-  # Save updated Excel
+  # Save updated Excel. A deadline is complete once all of the current reminders are sent: columns
+  # left over from frequencies no longer used don't count, and neither do rows without a deadline.
   current_results %<>%
-    mutate_at(vars(starts_with("notif_")), ~ifelse(is.na(.), 1, .)) %>% 
-    mutate(complete = ifelse(rowSums(across(starts_with("notif_"))) == length(current_freq), 1, complete),
-           deadline = str_replace_all(deadline, "-", "_"))
+    mutate(across(starts_with("notif_"), ~ifelse(is.na(.) & !is.na(deadline), 1, .)),
+           complete = ifelse(!is.na(deadline) & rowSums(across(all_of(freq_cols))) == length(freq_cols), 1, complete),
+           deadline = coalesce(str_replace_all(deadline, "-", "_"), deadline_typed)) %>% 
+    select(-deadline_typed)
   write_xlsx(current_results, file.path(root_path, "data", rem_file))
 }
 

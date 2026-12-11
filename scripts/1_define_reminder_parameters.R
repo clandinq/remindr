@@ -44,13 +44,14 @@ conf_dl_activate <- FALSE
 conf_dl_emails <- "emails"
 conf_dl_freq <- "0, 1, 7, 14"
 # Comma separated time zones to show conference deadline times in (when a deadline_time is given).
-# Use IANA names so daylight saving is handled (EST/EDT, CST/CDT), e.g. "America/New_York, America/Chicago".
-# Abbreviations like "ET, CT" also work. Leave blank ("") to use this computer's time zone.
-display_timezones <- "America/New_York, America/Chicago"
-# Conference deadlines with a deadline_time are scheduled from the due time converted to this zone.
+# Leave blank ("") to use this computer's time zone. Otherwise use IANA names so daylight saving is
+# handled (EST/EDT, CST/CDT), e.g. "America/New_York, America/Chicago". Abbreviations like "ET, CT" also work.
+display_timezones <- ""
+# Conference deadlines with a deadline_time are scheduled from the due time converted to reminder_cutoff_tz
+# (leave blank ("") to use this computer's time zone).
 # If due before reminder_cutoff_time there, all reminders are sent one day earlier.
 reminder_cutoff_time <- "17:00"
-reminder_cutoff_tz <- "America/New_York"
+reminder_cutoff_tz <- ""
 
 # 6. Parameters for upcoming presentation reminders.
 up_pres_activate <- FALSE
